@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DRG 预分组与分组漂移预警系统 - 批量分析</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!--#include file="nav.html" -->
+
+    <div class="container container-wide">
+        <h2 class="page-title">批量病例 DRG 分组分析</h2>
+
+        <div class="error-message" id="errorMessage"></div>
+
+        <div class="card">
+            <div class="input-section">
+                <label for="batchData">批量病例数据 (JSON 格式)</label>
+                <p class="hint">粘贴 JSON 数组格式的病例数据，每个病例包含：patient_id、age、gender、main_diag_icd10、secondary_diag_icd10s、operation_icd9_cm3s、expected_drg_code</p>
+                <textarea id="batchData" placeholder='[
+  {
+    "patient_id": "PAT001",
+    "age": 65,
+    "gender": "M",
+    "main_diag_icd10": "I21.0",
+    "secondary_diag_icd10s": ["I10", "E11.9"],
+    "operation_icd9_cm3s": ["36.06"],
+    "expected_drg_code": "F13"
+  }
+]'></textarea>
+
+                <div class="file-upload">
+                    <button type="button" class="btn btn-secondary" id="loadSampleBtn">加载示例数据</button>
+                    <button type="button" class="btn btn-secondary" id="uploadFileBtn">上传文件</button>
+                    <input type="file" id="fileInput" accept=".json,.csv" style="display: none;">
+                </div>
+            </div>
+
+            <div class="form-actions">
+                <button type="button" class="btn btn-secondary" id="clearBtn">清空</button>
+                <button type="submit" class="btn btn-primary" id="submitBtn">
+                    <span>提交批量分析</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Results Section -->
+        <div class="results-section" id="resultsSection" style="display: none;">
+            <!-- Stats Cards -->
+            <div class="stats-grid" id="statsGrid">
+                <div class="stat-card">
+                    <div class="stat-label">总病例数</div>
+                    <div class="stat-value info" id="totalCases">0</div>
+                    <div class="stat-sub">全部病例</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">漂移病例</div>
+                    <div class="stat-value danger" id="driftCases">0</div>
+                    <div class="stat-sub">需要关注</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">高风险</div>
+                    <div class="stat-value danger" id="highRisk">0</div>
+                    <div class="stat-sub">DRG 代码变化</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">中风险</div>
+                    <div class="stat-value warning" id="mediumRisk">0</div>
+                    <div class="stat-sub">权重差异较大</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">低风险</div>
+                    <div class="stat-value success" id="lowRisk">0</div>
+                    <div class="stat-sub">权重差异较小</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">正常病例</div>
+                    <div class="stat-value success" id="normalCases">0</div>
+                    <div class="stat-sub">无漂移</div>
+                </div>
+            </div>
+
+            <!-- Actions -->
+            <div class="card">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+                    <div class="filter-bar">
+                        <label for="riskFilter">风险筛选：</label>
+                        <select id="riskFilter">
+                            <option value="all">全部</option>
+                            <option value="高">高风险</option>
+                            <option value="中">中风险</option>
+                            <option value="低">低风险</option>
+                            <option value="none">无漂移</option>
+                        </select>
+                        <label for="sortBy">排序：</label>
+                        <select id="sortBy">
+                            <option value="patient_id">患者 ID</option>
+                            <option value="risk">风险等级</option>
+                            <option value="weight_diff">权重差异</option>
+                        </select>
+                    </div>
+                    <button type="button" class="btn btn-success" id="exportBtn">
+                        <span>导出报告 (JSON)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Results Table -->
+            <div class="card">
+                <table class="results-table">
+                    <thead>
+                        <tr>
+                            <th data-sort="patient_id">患者 ID <span class="sort-icon">↕</span></th>
+                            <th data-sort="age">年龄 <span class="sort-icon">↕</span></th>
+                            <th data-sort="gender">性别 <span class="sort-icon">↕</span></th>
+                            <th data-sort="main_diag">主诊断 <span class="sort-icon">↕</span></th>
+                            <th data-sort="expected_drg">预期 DRG <span class="sort-icon">↕</span></th>
+                            <th data-sort="actual_drg">实际 DRG <span class="sort-icon">↕</span></th>
+                            <th data-sort="drift_type">漂移类型 <span class="sort-icon">↕</span></th>
+                            <th data-sort="weight_diff">权重差异 <span class="sort-icon">↕</span></th>
+                            <th data-sort="risk">风险 <span class="sort-icon">↕</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="resultsBody">
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Empty State -->
+        <div class="card" id="emptyState" style="display: none;">
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无分析结果，请先提交批量病例数据</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="spinner"></div>
+        <p class="loading-text">正在分析批量病例，请稍候...</p>
+    </div>
+
+    <script>
+        const API_BASE = '/api';
+
+        // Sample data
+        const SAMPLE_DATA = [
+            {
+                "patient_id": "PAT001",
+                "age": 65,
+                "gender": "M",
+                "main_diag_icd10": "I21.0",
+                "secondary_diag_icd10s": ["I10", "E11.9"],
+                "operation_icd9_cm3s": ["36.06"],
+                "expected_drg_code": "F13"
+            },
+            {
+                "patient_id": "PAT002",
+                "age": 45,
+                "gender": "F",
+                "main_diag_icd10": "K35.0",
+                "secondary_diag_icd10s": [],
+                "operation_icd9_cm3s": ["47.01"],
+                "expected_drg_code": "G09"
+            },
+            {
+                "patient_id": "PAT003",
+                "age": 72,
+                "gender": "M",
+                "main_diag_icd10": "J18.9",
+                "secondary_diag_icd10s": ["J44.0", "I10"],
+                "operation_icd9_cm3s": [],
+                "expected_drg_code": "E11"
+            }
+        ];
+
+        // DOM Elements
+        const batchDataTextarea = document.getElementById('batchData');
+        const errorMessage = document.getElementById('errorMessage');
+        const resultsSection = document.getElementById('resultsSection');
+        const emptyState = document.getElementById('emptyState');
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        const submitBtn = document.getElementById('submitBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const loadSampleBtn = document.getElementById('loadSampleBtn');
+        const uploadFileBtn = document.getElementById('uploadFileBtn');
+        const fileInput = document.getElementById('fileInput');
+        const exportBtn = document.getElementById('exportBtn');
+        const riskFilter = document.getElementById('riskFilter');
+        const sortBy = document.getElementById('sortBy');
+
+        let currentResults = null;
+
+        // Show error message
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.add('visible');
+        }
+
+        // Hide error message
+        function hideError() {
+            errorMessage.classList.remove('visible');
+        }
+
+        // Show loading
+        function showLoading() {
+            loadingOverlay.classList.add('active');
+            submitBtn.disabled = true;
+        }
+
+        // Hide loading
+        function hideLoading() {
+            loadingOverlay.classList.remove('active');
+            submitBtn.disabled = false;
+        }
+
+        // Show results section
+        function showResults() {
+            resultsSection.style.display = 'block';
+            emptyState.style.display = 'none';
+        }
+
+        // Hide results section
+        function hideResults() {
+            resultsSection.style.display = 'none';
+            emptyState.style.display = 'block';
+        }
+
+        // Parse batch data from textarea
+        function parseBatchData() {
+            const text = batchDataTextarea.value.trim();
+            if (!text) {
+                throw new Error('请输入批量病例数据');
+            }
+            try {
+                const data = JSON.parse(text);
+                if (!Array.isArray(data)) {
+                    throw new Error('数据必须是 JSON 数组格式');
+                }
+                if (data.length === 0) {
+                    throw new Error('病例数组不能为空');
+                }
+                // Validate required fields
+                data.forEach((caseItem, index) => {
+                    if (!caseItem.patient_id) {
+                        throw new Error(`第 ${index + 1} 条病例缺少 patient_id`);
+                    }
+                    if (caseItem.age === undefined || caseItem.age === null) {
+                        throw new Error(`第 ${index + 1} 条病例缺少 age`);
+                    }
+                    if (!caseItem.gender) {
+                        throw new Error(`第 ${index + 1} 条病例缺少 gender`);
+                    }
+                    if (!caseItem.main_diag_icd10) {
+                        throw new Error(`第 ${index + 1} 条病例缺少 main_diag_icd10`);
+                    }
+                });
+                return data;
+            } catch (e) {
+                if (e.message.includes('JSON')) {
+                    throw new Error('JSON 格式错误：' + e.message);
+                }
+                throw e;
+            }
+        }
+
+        // Update stats cards
+        function updateStats(response) {
+            document.getElementById('totalCases').textContent = response.total_cases;
+            document.getElementById('driftCases').textContent = response.drift_cases_count;
+            document.getElementById('highRisk').textContent = response.high_risk_count;
+            document.getElementById('mediumRisk').textContent = response.medium_risk_count;
+            document.getElementById('lowRisk').textContent = response.low_risk_count;
+            document.getElementById('normalCases').textContent = response.total_cases - response.drift_cases_count;
+        }
+
+        // Get risk sort order
+        function getRiskOrder(risk) {
+            if (risk === '高') return 1;
+            if (risk === '中') return 2;
+            if (risk === '低') return 3;
+            return 4;
+        }
+
+        // Sort results
+        function sortResults(results, sortKey, riskFilterValue) {
+            let filtered = results;
+
+            // Apply risk filter
+            if (riskFilterValue !== 'all') {
+                if (riskFilterValue === 'none') {
+                    filtered = results.filter(r => !r.drift_result || r.drift_result.risk_level === '无漂移');
+                } else {
+                    filtered = results.filter(r => r.drift_result && r.drift_result.risk_level === riskFilterValue);
+                }
+            }
+
+            return filtered.sort((a, b) => {
+                switch (sortKey) {
+                    case 'patient_id':
+                        return a.input.patient_id.localeCompare(b.input.patient_id);
+                    case 'age':
+                        return a.input.age - b.input.age;
+                    case 'gender':
+                        return a.input.gender.localeCompare(b.input.gender);
+                    case 'main_diag':
+                        return a.input.main_diag_icd10.localeCompare(b.input.main_diag_icd10);
+                    case 'expected_drg':
+                        const expectedA = a.input.expected_drg_code || '';
+                        const expectedB = b.input.expected_drg_code || '';
+                        return expectedA.localeCompare(expectedB);
+                    case 'actual_drg':
+                        return (a.drg_result?.drg_code || '').localeCompare(b.drg_result?.drg_code || '');
+                    case 'drift_type':
+                        const typeA = a.drift_result?.drift_type || '无漂移';
+                        const typeB = b.drift_result?.drift_type || '无漂移';
+                        return typeA.localeCompare(typeB);
+                    case 'weight_diff':
+                        const diffA = a.drift_result?.weight_diff || 0;
+                        const diffB = b.drift_result?.weight_diff || 0;
+                        return Math.abs(diffB) - Math.abs(diffA);
+                    case 'risk':
+                        const orderA = getRiskOrder(a.drift_result?.risk_level || '');
+                        const orderB = getRiskOrder(b.drift_result?.risk_level || '');
+                        return orderA - orderB;
+                    default:
+                        return 0;
+                }
+            });
+        }
+
+        // Render results table
+        function renderResults(results) {
+            const tbody = document.getElementById('resultsBody');
+            const riskFilterValue = riskFilter.value;
+            const sortKey = sortBy.value;
+            const sortedResults = sortResults(results, sortKey, riskFilterValue);
+
+            if (sortedResults.length === 0) {
+                tbody.innerHTML = '<tr class="no-data"><td colspan="9">没有符合条件的病例</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = sortedResults.map(r => {
+                const drift = r.drift_result;
+                const riskLevel = drift?.risk_level || '无漂移';
+                const driftType = drift?.drift_type || '无漂移';
+                const weightDiff = drift?.weight_diff || 0;
+                const expectedDrg = r.input.expected_drg_code || '-';
+                const actualDrg = r.drg_result?.drg_code || '-';
+                const expectedDrgDisplay = expectedDrg === '-' ? '-' : `<span class="drg-code">${expectedDrg}</span>`;
+                const actualDrgDisplay = actualDrg === '-' ? '-' : `<span class="drg-code">${actualDrg}</span>`;
+
+                let riskBadgeClass = 'badge-secondary';
+                if (riskLevel === '高') riskBadgeClass = 'badge-danger';
+                else if (riskLevel === '中') riskBadgeClass = 'badge-warning';
+                else if (riskLevel === '低') riskBadgeClass = 'badge-success';
+
+                let driftBadgeClass = 'badge-secondary';
+                if (driftType === '严重漂移') driftBadgeClass = 'badge-danger';
+                else if (driftType === '显著漂移') driftBadgeClass = 'badge-warning';
+                else if (driftType === '轻微漂移') driftBadgeClass = 'badge-info';
+
+                let weightDiffClass = 'neutral';
+                if (weightDiff > 0) weightDiffClass = 'positive';
+                else if (weightDiff < 0) weightDiffClass = 'negative';
+
+                const weightDiffDisplay = weightDiff !== 0
+                    ? `<span class="weight-diff ${weightDiffClass}">${weightDiff > 0 ? '+' : ''}${weightDiff.toFixed(2)}</span>`
+                    : '-';
+
+                return `
+                    <tr>
+                        <td class="patient-id">${r.input.patient_id}</td>
+                        <td>${r.input.age}</td>
+                        <td>${r.input.gender === 'M' ? '男' : '女'}</td>
+                        <td class="drg-code">${r.input.main_diag_icd10}</td>
+                        <td>${expectedDrgDisplay}</td>
+                        <td>${actualDrgDisplay}</td>
+                        <td><span class="badge ${driftBadgeClass}">${driftType}</span></td>
+                        <td>${weightDiffDisplay}</td>
+                        <td><span class="badge ${riskBadgeClass}">${riskLevel}</span></td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // Handle batch analysis
+        async function analyzeBatch() {
+            hideError();
+
+            let cases;
+            try {
+                cases = parseBatchData();
+            } catch (e) {
+                showError(e.message);
+                return;
+            }
+
+            showLoading();
+
+            try {
+                const response = await fetch(`${API_BASE}/analyze/batch`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ cases })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error_message || data.detail || '批量分析失败');
+                }
+
+                currentResults = data;
+                updateStats(data);
+                renderResults(data.results);
+                showResults();
+
+            } catch (error) {
+                showError(error.message || '网络错误，请检查服务是否启动');
+                hideResults();
+            } finally {
+                hideLoading();
+            }
+        }
+
+        // Export report
+        function exportReport() {
+            if (!currentResults) {
+                showError('没有可导出的数据');
+                return;
+            }
+
+            const report = {
+                generated_at: new Date().toISOString(),
+                summary: {
+                    total_cases: currentResults.total_cases,
+                    drift_cases_count: currentResults.drift_cases_count,
+                    high_risk_count: currentResults.high_risk_count,
+                    medium_risk_count: currentResults.medium_risk_count,
+                    low_risk_count: currentResults.low_risk_count
+                },
+                results: currentResults.results
+            };
+
+            const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `drg_batch_report_${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        // Event Listeners
+        submitBtn.addEventListener('click', analyzeBatch);
+
+        clearBtn.addEventListener('click', function() {
+            batchDataTextarea.value = '';
+            hideError();
+            hideResults();
+            currentResults = null;
+        });
+
+        loadSampleBtn.addEventListener('click', function() {
+            batchDataTextarea.value = JSON.stringify(SAMPLE_DATA, null, 2);
+            hideError();
+        });
+
+        uploadFileBtn.addEventListener('click', function() {
+            fileInput.click();
+        });
+
+        fileInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                try {
+                    const data = JSON.parse(event.target.result);
+                    if (Array.isArray(data)) {
+                        batchDataTextarea.value = JSON.stringify(data, null, 2);
+                        hideError();
+                    } else {
+                        showError('文件内容必须是 JSON 数组格式');
+                    }
+                } catch (err) {
+                    showError('文件读取失败：' + err.message);
+                }
+            };
+            reader.onerror = function() {
+                showError('文件读取失败');
+            };
+            reader.readAsText(file);
+            // Reset file input so same file can be selected again
+            fileInput.value = '';
+        });
+
+        exportBtn.addEventListener('click', exportReport);
+
+        riskFilter.addEventListener('change', function() {
+            if (currentResults) {
+                renderResults(currentResults.results);
+            }
+        });
+
+        sortBy.addEventListener('change', function() {
+            if (currentResults) {
+                renderResults(currentResults.results);
+            }
+        });
+
+        // Table header sorting
+        document.querySelectorAll('.results-table th[data-sort]').forEach(th => {
+            th.addEventListener('click', function() {
+                const sortKey = this.dataset.sort;
+                sortBy.value = sortKey;
+                if (currentResults) {
+                    renderResults(currentResults.results);
+                }
+            });
+        });
+    </script>
+</body>
+</html>

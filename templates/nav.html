@@ -1,0 +1,28 @@
+<nav class="navbar">
+    <div class="navbar-content">
+        <h1>DRG 预分组与分组漂移预警系统</h1>
+        <p class="subtitle">临床病案首页分组预判与编码建议辅助工具</p>
+        <div class="nav-links">
+            <a href="/" id="nav-index">单病例分析</a>
+            <a href="/batch" id="nav-batch">批量分析</a>
+            <a href="/drg-lookup" id="nav-drg-lookup">DRG 查询</a>
+        </div>
+    </div>
+</nav>
+<script>
+    // Auto-highlight active nav link based on current path
+    (function() {
+        const path = window.location.pathname;
+        const navIndex = document.getElementById('nav-index');
+        const navBatch = document.getElementById('nav-batch');
+        const navDrgLookup = document.getElementById('nav-drg-lookup');
+
+        if (path === '/' || path === '/index.html') {
+            if (navIndex) navIndex.classList.add('active');
+        } else if (path === '/batch' || path === '/batch.html') {
+            if (navBatch) navBatch.classList.add('active');
+        } else if (path === '/drg-lookup' || path === '/drg_lookup.html') {
+            if (navDrgLookup) navDrgLookup.classList.add('active');
+        }
+    })();
+</script>

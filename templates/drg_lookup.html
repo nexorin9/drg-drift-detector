@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DRG 预分组与分组漂移预警系统 - DRG 查询</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!--#include file="nav.html" -->
+
+    <div class="container">
+        <h2 class="page-title">DRG 代码查询</h2>
+
+        <div class="error-message" id="errorMessage"></div>
+
+        <div class="card">
+            <div class="search-section">
+                <div class="search-input-wrapper">
+                    <label for="searchInput">输入 DRG 代码或关键词搜索</label>
+                    <input type="text" id="searchInput" placeholder="例如：FM11、急性心肌梗死、冠脉支架" autocomplete="off">
+                </div>
+                <div class="search-actions">
+                    <button type="button" class="btn btn-secondary" id="clearBtn">清除</button>
+                    <button type="button" class="btn btn-primary" id="searchBtn">
+                        <span>查询</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="popular-section" id="popularSection">
+                <p style="font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 0.75rem;">快捷查询：</p>
+                <div class="popular-tags" id="popularTags">
+                    <!-- Populated by JS -->
+                </div>
+            </div>
+        </div>
+
+        <div class="results-section" id="resultsSection">
+            <div class="drg-detail-card" id="drgDetailCard">
+                <!-- Populated by JS -->
+            </div>
+        </div>
+
+        <div class="empty-state" id="emptyState" style="display: none;">
+            <div class="icon">🔍</div>
+            <p>未找到匹配的 DRG 代码</p>
+            <p style="margin-top: 0.5rem; font-size: 0.75rem;">请尝试输入其他关键词</p>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="spinner"></div>
+        <p class="loading-text">正在查询，请稍候...</p>
+    </div>
+
+    <script>
+        const API_BASE = '/api';
+
+        // DOM Elements
+        const searchInput = document.getElementById('searchInput');
+        const searchBtn = document.getElementById('searchBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const errorMessage = document.getElementById('errorMessage');
+        const resultsSection = document.getElementById('resultsSection');
+        const emptyState = document.getElementById('emptyState');
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        const popularTags = document.getElementById('popularTags');
+        const popularSection = document.getElementById('popularSection');
+
+        // Popular DRG list for quick access
+        const popularDRGs = [
+            { code: 'FM11', name: '急性心肌梗死伴支架植入' },
+            { code: 'FM12', name: '急性心肌梗死不伴支架' },
+            { code: 'FJ11', name: '心律失常伴合并症' },
+            { code: 'GB11', name: '胆囊切除术' },
+            { code: 'GB21', name: '阑尾切除术' },
+            { code: 'OB11', name: '阴道分娩' },
+            { code: 'PK11', name: '髋关节置换' },
+            { code: 'LB11', name: '乳腺手术' }
+        ];
+
+        // Initialize popular tags
+        function initPopularTags() {
+            popularTags.innerHTML = popularDRGs.map(drg => `
+                <span class="popular-tag" data-code="${drg.code}">
+                    <span class="drg-code">${drg.code}</span>
+                    <span class="drg-name">${drg.name}</span>
+                </span>
+            `).join('');
+
+            // Add click handlers
+            document.querySelectorAll('.popular-tag').forEach(tag => {
+                tag.addEventListener('click', function() {
+                    const code = this.dataset.code;
+                    searchInput.value = code;
+                    searchDRG();
+                });
+            });
+        }
+
+        // Show error message
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.add('visible');
+        }
+
+        // Hide error message
+        function hideError() {
+            errorMessage.classList.remove('visible');
+        }
+
+        // Show loading
+        function showLoading() {
+            loadingOverlay.classList.add('active');
+            searchBtn.disabled = true;
+        }
+
+        // Hide loading
+        function hideLoading() {
+            loadingOverlay.classList.remove('active');
+            searchBtn.disabled = false;
+        }
+
+        // Show results
+        function showResults() {
+            resultsSection.classList.add('visible');
+            emptyState.style.display = 'none';
+        }
+
+        // Hide results
+        function hideResults() {
+            resultsSection.classList.remove('visible');
+        }
+
+        // Show empty state
+        function showEmptyState() {
+            resultsSection.classList.remove('visible');
+            emptyState.style.display = 'block';
+        }
+
+        // Format currency
+        function formatCurrency(value) {
+            if (value == null) return '-';
+            return '¥' + value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        // Format weight
+        function formatWeight(value) {
+            if (value == null) return '-';
+            return value.toFixed(2);
+        }
+
+        // Render DRG detail card
+        function renderDRGDetail(data) {
+            const card = document.getElementById('drgDetailCard');
+
+            // Build ICD-10 tags
+            const icd10Tags = (data.applicable_icd10s || []).map(code =>
+                `<span class="code-tag icd10">${code}</span>`
+            ).join('');
+
+            // Build ICD-9-CM-3 tags
+            const icd9Tags = (data.applicable_icd9_cm3s || []).map(code =>
+                `<span class="code-tag icd9">${code}</span>`
+            ).join('');
+
+            card.innerHTML = `
+                <div class="drg-detail-header">
+                    <div class="drg-code-large">${data.drg_code || '-'}</div>
+                    <div class="drg-name-large">${data.drg_name || '-'}</div>
+                </div>
+                <div class="drg-detail-body">
+                    <div class="drg-info-grid">
+                        <div class="drg-info-item">
+                            <div class="label">DRG 权重</div>
+                            <div class="value large">
+                                <span class="weight-badge">${formatWeight(data.weight)}</span>
+                            </div>
+                        </div>
+                        <div class="drg-info-item">
+                            <div class="label">参考费用</div>
+                            <div class="value">
+                                <span class="fee-badge">${formatCurrency(data.reference_fee)}</span>
+                            </div>
+                        </div>
+                        <div class="drg-info-item">
+                            <div class="label">ADRG 代码</div>
+                            <div class="value">${data.adrg_code || '-'}</div>
+                        </div>
+                        <div class="drg-info-item">
+                            <div class="label">ADRG 名称</div>
+                            <div class="value" style="font-size: 0.9rem;">${data.adrg_name || '-'}</div>
+                        </div>
+                        <div class="drg-info-item">
+                            <div class="label">MDC 代码</div>
+                            <div class="value">${data.mdc_code || '-'}</div>
+                        </div>
+                    </div>
+
+                    ${icd10Tags ? `
+                    <div class="detail-section">
+                        <h4 class="detail-section-title">
+                            <span>📋</span> 适用 ICD-10 诊断编码
+                        </h4>
+                        <div class="code-list">
+                            ${icd10Tags}
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    ${icd9Tags ? `
+                    <div class="detail-section">
+                        <h4 class="detail-section-title">
+                            <span>💉</span> 适用 ICD-9-CM-3 手术操作编码
+                        </h4>
+                        <div class="code-list">
+                            ${icd9Tags}
+                        </div>
+                    </div>
+                    ` : ''}
+                </div>
+            `;
+        }
+
+        // Search DRG by code
+        async function searchDRG() {
+            const query = searchInput.value.trim();
+
+            if (!query) {
+                showError('请输入 DRG 代码或关键词');
+                return;
+            }
+
+            hideError();
+            hideResults();
+            showLoading();
+
+            try {
+                // First try exact match by DRG code
+                const response = await fetch(`${API_BASE}/drg/${encodeURIComponent(query)}`);
+
+                if (response.ok) {
+                    const data = await response.json();
+                    renderDRGDetail(data);
+                    showResults();
+                } else if (response.status === 404) {
+                    // If not found by code, show empty state
+                    showEmptyState();
+                } else {
+                    const errorData = await response.json().catch(() => ({}));
+                    throw new Error(errorData.error_message || errorData.detail || '查询失败');
+                }
+            } catch (error) {
+                showError(error.message || '网络错误，请检查服务是否启动');
+                hideResults();
+            } finally {
+                hideLoading();
+            }
+        }
+
+        // Clear search
+        function clearSearch() {
+            searchInput.value = '';
+            hideError();
+            hideResults();
+            showEmptyState();
+        }
+
+        // Event listeners
+        searchBtn.addEventListener('click', searchDRG);
+
+        searchInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                searchDRG();
+            }
+        });
+
+        clearBtn.addEventListener('click', clearSearch);
+
+        // Initialize
+        initPopularTags();
+        showEmptyState();
+    </script>
+</body>
+</html>

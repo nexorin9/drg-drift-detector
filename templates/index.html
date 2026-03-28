@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DRG 预分组与分组漂移预警系统 - 单病例分析</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!--#include file="nav.html" -->
+
+    <div class="container">
+        <h2 class="page-title">单病例 DRG 分组分析</h2>
+
+        <div class="error-message" id="errorMessage"></div>
+
+        <div class="card">
+            <form id="analyzeForm">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label for="patientId">患者 ID</label>
+                        <input type="text" id="patientId" name="patient_id" placeholder="例如：PAT001" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="age">年龄</label>
+                        <input type="number" id="age" name="age" min="0" max="150" placeholder="例如：65" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="gender">性别</label>
+                        <select id="gender" name="gender" required>
+                            <option value="">请选择</option>
+                            <option value="M">男 (M)</option>
+                            <option value="F">女 (F)</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="mainDiag">主要诊断 ICD-10</label>
+                        <input type="text" id="mainDiag" name="main_diag_icd10" placeholder="例如：I21.0" required>
+                    </div>
+
+                    <div class="form-group full-width">
+                        <label for="secondaryDiags">附加诊断 ICD-10 <span class="optional">(多个用分号分隔)</span></label>
+                        <textarea id="secondaryDiags" name="secondary_diag_icd10s" placeholder="例如：I10;E11.9"></textarea>
+                    </div>
+
+                    <div class="form-group full-width">
+                        <label for="operations">手术操作 ICD-9-CM-3 <span class="optional">(多个用分号分隔)</span></label>
+                        <textarea id="operations" name="operation_icd9_cm3s" placeholder="例如：36.06;36.07"></textarea>
+                    </div>
+
+                    <div class="form-group full-width">
+                        <label for="expectedDrg">医生预期 DRG <span class="optional">(可选)</span></label>
+                        <input type="text" id="expectedDrg" name="expected_drg_code" placeholder="例如：FM11">
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" id="resetBtn">重置</button>
+                    <button type="submit" class="btn btn-primary" id="submitBtn">
+                        <span>提交分析</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <div class="results-section" id="resultsSection">
+            <!-- DRG Result -->
+            <div class="card">
+                <div class="result-card">
+                    <div class="result-card-header">
+                        <h3 class="result-card-title">
+                            <span class="icon">📋</span>
+                            DRG 预分组结果
+                        </h3>
+                    </div>
+                    <div class="drg-info-grid">
+                        <div class="drg-info-item">
+                            <div class="label">DRG 代码</div>
+                            <div class="value large" id="drgCode">-</div>
+                        </div>
+                        <div class="drg-info-item">
+                            <div class="label">DRG 名称</div>
+                            <div class="value" id="drgName">-</div>
+                        </div>
+                        <div class="drg-info-item">
+                            <div class="label">权重</div>
+                            <div class="value" id="drgWeight">-</div>
+                        </div>
+                        <div class="drg-info-item">
+                            <div class="label">ADRG</div>
+                            <div class="value" id="adrgCode">-</div>
+                        </div>
+                        <div class="drg-info-item">
+                            <div class="label">MCC/CC 等级</div>
+                            <div class="value" id="mccCcLevel">-</div>
+                        </div>
+                    </div>
+                    <p style="margin-top: 1rem; font-size: 0.875rem; color: var(--text-secondary);" id="groupingReason">-</p>
+                </div>
+            </div>
+
+            <!-- Drift Result -->
+            <div class="card" id="driftCard" style="display: none;">
+                <div class="result-card">
+                    <div class="result-card-header">
+                        <h3 class="result-card-title">
+                            <span class="icon">⚠️</span>
+                            分组漂移检测
+                        </h3>
+                        <span class="badge" id="driftBadge">-</span>
+                    </div>
+                    <div class="drift-details">
+                        <p><strong>漂移类型：</strong><span id="driftType">-</span></p>
+                        <p id="driftCodeChangeP" style="display: none;">
+                            <strong>代码变化：</strong>
+                            <span class="drift-code-change" id="driftCodeChange">-</span>
+                        </p>
+                        <p><strong>权重差异：</strong><span id="weightDiff">-</span></p>
+                        <p><strong>风险等级：</strong><span id="riskLevel">-</span></p>
+                        <p><strong>详细说明：</strong></p>
+                        <p id="driftDescription">-</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Coding Suggestions -->
+            <div class="card" id="suggestionsCard">
+                <div class="result-card">
+                    <div class="result-card-header">
+                        <h3 class="result-card-title">
+                            <span class="icon">💡</span>
+                            编码建议
+                        </h3>
+                        <span class="badge badge-info" id="suggestionCount">0 条建议</span>
+                    </div>
+                    <div class="suggestions-list" id="suggestionsList">
+                        <p style="color: var(--text-secondary); font-size: 0.875rem;">暂无建议</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="spinner"></div>
+        <p class="loading-text">正在分析病例，请稍候...</p>
+    </div>
+
+    <script>
+        const API_BASE = '/api';
+
+        // DOM Elements
+        const form = document.getElementById('analyzeForm');
+        const errorMessage = document.getElementById('errorMessage');
+        const resultsSection = document.getElementById('resultsSection');
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        const submitBtn = document.getElementById('submitBtn');
+        const resetBtn = document.getElementById('resetBtn');
+
+        // Show error message
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.add('visible');
+        }
+
+        // Hide error message
+        function hideError() {
+            errorMessage.classList.remove('visible');
+        }
+
+        // Show loading
+        function showLoading() {
+            loadingOverlay.classList.add('active');
+            submitBtn.disabled = true;
+        }
+
+        // Hide loading
+        function hideLoading() {
+            loadingOverlay.classList.remove('active');
+            submitBtn.disabled = false;
+        }
+
+        // Show results
+        function showResults() {
+            resultsSection.classList.add('visible');
+        }
+
+        // Parse semicolon-separated values
+        function parseListInput(value) {
+            if (!value || !value.trim()) return [];
+            return value.split(';').map(v => v.trim()).filter(v => v.length > 0);
+        }
+
+        // Build request payload
+        function buildPayload() {
+            const secondaryDiags = parseListInput(document.getElementById('secondaryDiags').value);
+            const operations = parseListInput(document.getElementById('operations').value);
+            const expectedDrg = document.getElementById('expectedDrg').value.trim();
+
+            return {
+                patient_id: document.getElementById('patientId').value.trim(),
+                age: parseInt(document.getElementById('age').value, 10),
+                gender: document.getElementById('gender').value,
+                main_diag_icd10: document.getElementById('mainDiag').value.trim(),
+                secondary_diag_icd10s: secondaryDiags,
+                operation_icd9_cm3s: operations,
+                expected_drg_code: expectedDrg || null
+            };
+        }
+
+        // Render DRG result
+        function renderDRGResult(data) {
+            document.getElementById('drgCode').textContent = data.drg_code || '-';
+            document.getElementById('drgName').textContent = data.drg_name || '-';
+            document.getElementById('drgWeight').textContent = data.weight != null ? data.weight.toFixed(2) : '-';
+            document.getElementById('adrgCode').textContent = data.adrg_code || '-';
+            document.getElementById('mccCcLevel').textContent = data.mcc_cc_level || '-';
+            document.getElementById('groupingReason').textContent = data.grouping_reason || '-';
+        }
+
+        // Render drift result
+        function renderDriftResult(data) {
+            const driftCard = document.getElementById('driftCard');
+
+            if (!data) {
+                driftCard.style.display = 'none';
+                return;
+            }
+
+            driftCard.style.display = 'block';
+
+            document.getElementById('driftType').textContent = data.drift_type || '-';
+
+            const badge = document.getElementById('driftBadge');
+            badge.textContent = data.drift_type || '-';
+            badge.className = 'badge';
+
+            const driftCodeChangeP = document.getElementById('driftCodeChangeP');
+            if (data.drift_code_change) {
+                driftCodeChangeP.style.display = 'block';
+                document.getElementById('driftCodeChange').textContent = data.drift_code_change;
+            } else {
+                driftCodeChangeP.style.display = 'none';
+            }
+
+            document.getElementById('weightDiff').textContent = data.weight_diff != null ? data.weight_diff.toFixed(2) : '-';
+            document.getElementById('riskLevel').textContent = data.risk_level || '-';
+            document.getElementById('driftDescription').textContent = data.drift_description || '-';
+
+            // Set badge color based on risk level
+            if (data.risk_level === '高') {
+                badge.classList.add('badge-danger');
+            } else if (data.risk_level === '中') {
+                badge.classList.add('badge-warning');
+            } else {
+                badge.classList.add('badge-success');
+            }
+        }
+
+        // Render coding suggestions
+        function renderSuggestions(suggestions) {
+            const suggestionsList = document.getElementById('suggestionsList');
+            const suggestionCount = document.getElementById('suggestionCount');
+
+            if (!suggestions || suggestions.length === 0) {
+                suggestionsList.innerHTML = '<p style="color: var(--text-secondary); font-size: 0.875rem;">暂无建议</p>';
+                suggestionCount.textContent = '0 条建议';
+                return;
+            }
+
+            suggestionCount.textContent = `${suggestions.length} 条建议`;
+
+            suggestionsList.innerHTML = suggestions.map(s => {
+                const weightChangeClass = s.expected_weight_change > 0 ? 'positive' :
+                                         s.expected_weight_change < 0 ? 'negative' : 'neutral';
+                const weightChangeSymbol = s.expected_weight_change > 0 ? '+' : '';
+                const weightChangeText = s.expected_weight_change != null && s.expected_weight_change !== 0
+                    ? `${weightChangeSymbol}${s.expected_weight_change.toFixed(2)}`
+                    : '无变化';
+
+                const confidenceText = s.confidence != null ? (s.confidence * 100).toFixed(0) + '%' : '-';
+
+                return `
+                    <div class="suggestion-item">
+                        <div class="suggestion-header">
+                            <span class="suggestion-type">${s.suggestion_type || '编码建议'}</span>
+                            <span class="suggestion-confidence">置信度: ${confidenceText}</span>
+                        </div>
+                        <div class="suggestion-code">${s.code || '-'}</div>
+                        <div class="suggestion-name">${s.code_name || '-'}</div>
+                        <div class="weight-change ${weightChangeClass}">
+                            预期权重变化: ${weightChangeText}
+                        </div>
+                        <div class="suggestion-reason">${s.reason || '-'}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // Handle form submission
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            hideError();
+
+            const payload = buildPayload();
+
+            // Basic validation
+            if (!payload.patient_id || !payload.main_diag_icd10 || !payload.age || !payload.gender) {
+                showError('请填写所有必填字段');
+                return;
+            }
+
+            if (payload.age < 0 || payload.age > 150) {
+                showError('年龄必须在 0-150 之间');
+                return;
+            }
+
+            showLoading();
+
+            try {
+                const response = await fetch(`${API_BASE}/analyze`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error_message || data.detail || '分析失败');
+                }
+
+                // Render results
+                renderDRGResult(data.drg_result);
+                renderDriftResult(data.drift_result);
+                renderSuggestions(data.coding_suggestions);
+                showResults();
+
+            } catch (error) {
+                showError(error.message || '网络错误，请检查服务是否启动');
+                resultsSection.classList.remove('visible');
+            } finally {
+                hideLoading();
+            }
+        });
+
+        // Handle reset
+        resetBtn.addEventListener('click', function() {
+            form.reset();
+            hideError();
+            resultsSection.classList.remove('visible');
+        });
+    </script>
+</body>
+</html>
